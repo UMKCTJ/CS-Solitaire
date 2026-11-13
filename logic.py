@@ -1,3 +1,7 @@
+import random
+
+from recording import GameRecord
+
 # Cell states
 INVALID = -1
 EMPTY = 0 
@@ -139,16 +143,25 @@ def create_board(board_type=DEFAULT_TYPE, size=DEFAULT_SIZE):
         raise ValueError(f"Unknown board type: {board_type}")
     return BOARD_TYPES[board_type](size)
 
-# Main Class
+# Game modes
+MODE_MANUAL = "Manual"
+MODE_AUTOMATED = "Automated"
+DEFAULT_MODE = MODE_MANUAL
+
+# Main Class: a manual game. AutomatedGame below reuses all of it.
 class SolitaireGame:
-    def __init__(self, board_type=DEFAULT_TYPE, size=DEFAULT_SIZE):
+    mode = MODE_MANUAL
+
+    def __init__(self, board_type=DEFAULT_TYPE, size=DEFAULT_SIZE, rng=None):
         self.board_type = board_type
         self.size = size
+        self.rng = rng if rng is not None else random.Random()
         self.board = None
-        self.selected = None 
+        self.selected = None
         self.move_count = 0
         self.is_over = False
         self.message = ""
+        self.recorder = None
         self.new_game()
 
     # Board Size
@@ -182,16 +195,45 @@ class SolitaireGame:
         self.selected = None
         self.move_count = 0
         self.is_over = False
-        self.message = f"New game: {self.board_type} board, size {self.size}."
+        self.recorder = None
+        self.message = (f"New game: {self.board_type} board, size {self.size}, "
+                        f"{self.mode} mode.")
+
+    # Recording
+    def start_recording(self):
+        if self.move_count > 0:
+            self.message = "Recording can only start at the beginning of a game."
+            return False
+        self.recorder = GameRecord(self.board_type, self.size, self.mode)
+        return True
+
+    def stop_recording(self):
+        record, self.recorder = self.recorder, None
+        return record
+
+    def is_recording(self):
+        return self.recorder is not None
 
     # Make Move
     def get_highlighted_destinations(self):
-        """Empty holes the selected peg can jump to."""
         if self.selected is None:
             return []
         r, c = self.selected
         return [(tr, tc) for (fr, fc, tr, tc) in self.board.get_valid_moves()
                 if (fr, fc) == (r, c)]
+
+    def apply_move(self, fr, fc, tr, tc):
+        error = self.board.get_move_error(fr, fc, tr, tc)
+        if error:
+            self.message = f"Invalid move: {error}"
+            return False
+        self.board.make_move(fr, fc, tr, tc)
+        self.selected = None
+        self.move_count += 1
+        if self.recorder is not None:
+            self.recorder.add_move(fr, fc, tr, tc)
+        self.check_game_over()
+        return True
 
     def click(self, row, col):
         if self.is_over:
@@ -227,16 +269,47 @@ class SolitaireGame:
 
         # Otherwise try to move into the empty hole
         fr, fc = self.selected
-        error = self.board.get_move_error(fr, fc, row, col)
-        if error:
-            self.message = f"Invalid move: {error}"
+        return self.apply_move(fr, fc, row, col)
+
+    # Randomize
+    MAX_RANDOMIZE_TRIES = 100
+
+    # Re-do pegs into random holes
+    def randomize(self):
+        if self.mode != MODE_MANUAL:
+            self.message = "Randomize is only available in a manual game."
+            return False
+        if self.is_over:
+            self.message = "The game is over. Start a new game to keep playing."
             return False
 
-        self.board.make_move(fr, fc, row, col)
+        holes = [(r, c) for r in range(self.board.size)
+                 for c in range(self.board.size)
+                 if self.board.grid[r][c] != INVALID]
+        peg_total = self.board.peg_count()
+        pegs = []
+        for _ in range(self.MAX_RANDOMIZE_TRIES):
+            pegs = self.rng.sample(holes, peg_total)
+            self.set_pegs(pegs)
+            if self.board.get_valid_moves():
+                break
         self.selected = None
-        self.move_count += 1
+        if self.recorder is not None:
+            self.recorder.add_randomize(pegs)
         self.check_game_over()
+        self.message = f"Board randomized. {self.message}"
         return True
+
+    # Set the pegs in randomize and replay
+    def set_pegs(self, pegs):
+        for r in range(self.board.size):
+            for c in range(self.board.size):
+                if self.board.grid[r][c] != INVALID:
+                    self.board.grid[r][c] = EMPTY
+        for r, c in pegs:
+            if self.board.get_cell(r, c) == INVALID:
+                raise ValueError(f"({r}, {c}) is not a hole on this board.")
+            self.board.grid[r][c] = PEG
 
     # Game Over
     def check_game_over(self):
@@ -248,3 +321,44 @@ class SolitaireGame:
         else:
             self.message = f"Pegs left: {pegs}."
         return self.is_over
+
+
+class AutomatedGame(SolitaireGame):
+    mode = MODE_AUTOMATED
+
+    def click(self, row, col):
+        if self.is_over:
+            self.message = "The game is over. Start a new game to keep playing."
+        else:
+            self.message = "Automated game: use Step or Play."
+        return False
+
+    # Choose valid mode
+    def step(self):
+        if self.is_over:
+            self.message = "The game is over. Start a new game to keep playing."
+            return False
+        moves = self.board.get_valid_moves()
+        if not moves: 
+            self.check_game_over()
+            return False
+        return self.apply_move(*self.rng.choice(moves))
+
+    # Play until game is over
+    def play(self):
+        played = 0
+        while not self.is_over and self.step():
+            played += 1
+        return played
+
+
+GAME_MODES = {
+    MODE_MANUAL: SolitaireGame,
+    MODE_AUTOMATED: AutomatedGame,
+}
+
+def create_game(mode=DEFAULT_MODE, board_type=DEFAULT_TYPE,
+                size=DEFAULT_SIZE, rng=None):
+    if mode not in GAME_MODES:
+        raise ValueError(f"Unknown game mode: {mode}")
+    return GAME_MODES[mode](board_type, size, rng)
