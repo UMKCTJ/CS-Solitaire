@@ -4,8 +4,8 @@ import random
 import tempfile
 import unittest
 
-from logic import (EMPTY, INVALID, MODE_AUTOMATED, MODE_MANUAL, PEG,
-                   AutomatedGame, SolitaireGame, create_game)
+from board import EMPTY, INVALID, PEG, create_board
+from game import (MODE_AUTOMATED, MODE_MANUAL, AutomatedGame, SolitaireGame, create_game)
 from recording import RecordFormatError, load_record, parse_record
 from replay import Replay
 
@@ -394,6 +394,65 @@ class TestRecordingAndReplay(unittest.TestCase):
                 with self.assertRaises(RecordFormatError):
                     Replay(record)
 
+# Design changes: encapsulation and capability checks
+class TestDesignChanges(unittest.TestCase):
+    def test_board_lists_its_holes(self):
+        board = create_board("English", 7)
+        holes = board.holes()
+        self.assertEqual(len(holes), 33)
+        self.assertNotIn((0, 0), holes)
+        self.assertIn((3, 3), holes)
+
+    def test_place_pegs_puts_pegs_only_where_asked(self):
+        board = create_board("English", 7)
+        board.place_pegs([(3, 2), (3, 3)])
+        self.assertEqual(board.peg_count(), 2)
+        self.assertEqual(board.get_cell(3, 2), PEG)
+        self.assertEqual(board.get_cell(1, 3), EMPTY)
+
+    def test_place_pegs_off_board_leaves_board_unchanged(self):
+        board = create_board("English", 7)
+        before = copy.deepcopy(board.grid)
+        with self.assertRaises(ValueError):
+            board.place_pegs([(3, 3), (0, 0)])
+        self.assertEqual(board.grid, before)
+
+    def test_game_state_is_read_only_from_outside(self):
+        game = SolitaireGame("English", 7)
+        for name in ("is_over", "move_count", "selected", "message"):
+            with self.subTest(attribute=name):
+                with self.assertRaises(AttributeError):
+                    setattr(game, name, None)
+
+    def test_manual_game_capabilities(self):
+        game = SolitaireGame("English", 7)
+        self.assertTrue(game.can_randomize())
+        self.assertFalse(game.can_step())
+        clear_board(game.board)
+        game.check_game_over()
+        self.assertFalse(game.can_randomize())
+
+    def test_automated_game_capabilities(self):
+        game = create_game("Automated", "English", 7, random.Random(1))
+        self.assertFalse(game.can_randomize())
+        self.assertTrue(game.can_step())
+        game.play()
+        self.assertFalse(game.can_step())
+
+    def test_automated_game_overrides_randomize(self):
+        self.assertIsNot(AutomatedGame.randomize, SolitaireGame.randomize)
+
+    def test_replay_status_does_not_change_game_message(self):
+        game = SolitaireGame("English", 7)
+        game.start_recording()
+        game.click(1, 3)
+        game.click(3, 3)
+        game.click(2, 1)
+        game.click(2, 3)
+        replay = Replay(game.stop_recording())
+        replay.step()
+        self.assertEqual(replay.game.message, "Pegs left: 31.")
+        self.assertIn("event 1 of 2", replay.message)
 
 if __name__ == "__main__":
     unittest.main()

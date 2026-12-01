@@ -1,9 +1,9 @@
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from logic import (BOARD_TYPES, DEFAULT_MODE, DEFAULT_SIZE, DEFAULT_TYPE, EMPTY,
-                   GAME_MODES, MAX_SIZE, MIN_SIZE, MODE_AUTOMATED, MODE_MANUAL,
-                   PEG, create_game)
+from board import (BOARD_TYPES, DEFAULT_SIZE, DEFAULT_TYPE, EMPTY, MAX_SIZE,
+                   MIN_SIZE, PEG)
+from game import DEFAULT_MODE, GAME_MODES, create_game
 from recording import RecordFormatError
 from replay import Replay
 
@@ -11,14 +11,47 @@ BOARD_PIXELS = 360
 AUTO_DELAY_MS = 300
 REPLAY_DELAY_MS = 500
 
+
+class StepTimer:
+    def __init__(self, root, delay_ms, step, after_each):
+        self.root = root
+        self.delay_ms = delay_ms
+        self.step = step
+        self.after_each = after_each
+        self._after_id = None
+
+    @property
+    def running(self):
+        return self._after_id is not None
+
+    def start(self):
+        self.stop()
+        self._after_id = self.root.after(self.delay_ms, self._tick)
+
+    def stop(self):
+        if self._after_id is not None:
+            self.root.after_cancel(self._after_id)
+            self._after_id = None
+
+    def _tick(self):
+        self._after_id = None
+        keep_going = self.step()
+        if keep_going:
+            self._after_id = self.root.after(self.delay_ms, self._tick)
+        self.after_each()
+
+
 class SolitaireGUI:
     def __init__(self, root):
         self.root = root
         root.title("Peg Solitaire")
         self.game = create_game(DEFAULT_MODE, DEFAULT_TYPE, DEFAULT_SIZE)
         self.replay = None
-        self.playing = False
-        self.after_id = None
+        self.note = ""
+        self.auto_timer = StepTimer(root, AUTO_DELAY_MS,
+                                    self.auto_step, self.after_action)
+        self.replay_timer = StepTimer(root, REPLAY_DELAY_MS,
+                                      self.replay_step, self.refresh)
 
         # Text & Board Size
         tk.Label(root, text="Peg Solitaire", font=("Helvetica", 16, "bold")
@@ -68,7 +101,7 @@ class SolitaireGUI:
         self.step_button = tk.Button(buttons, text="Step", width=10,
                                      command=self.on_step)
         self.step_button.pack(pady=4)
-        self.play_button = tk.Button(buttons, text="Play", width=10,
+        self.play_button = tk.Button(buttons, text="Autoplay", width=10,
                                      command=self.on_play)
         self.play_button.pack(pady=4)
         self.replay_button = tk.Button(buttons, text="Replay...", width=10,
@@ -77,9 +110,10 @@ class SolitaireGUI:
 
         # Record & Status
         self.record_var = tk.BooleanVar(master=root, value=False)
-        tk.Checkbutton(root, text="Record game", variable=self.record_var,
-                       command=self.on_record_toggle
-                       ).grid(row=2, column=0, sticky="w", padx=10, pady=10)
+        self.record_box = tk.Checkbutton(root, text="Record game",
+                                         variable=self.record_var,
+                                         command=self.on_record_toggle)
+        self.record_box.grid(row=2, column=0, sticky="w", padx=10, pady=10)
         self.status = tk.Label(root, text="", font=("Helvetica", 11),
                                wraplength=420, justify="left")
         self.status.grid(row=2, column=1, columnspan=2, sticky="w", pady=10)
@@ -87,18 +121,17 @@ class SolitaireGUI:
         self.begin_game_session()
 
     # Starting a fresh game object
+    def busy(self):
+        return self.auto_timer.running or self.replay is not None
+
     def begin_game_session(self):
-        self.cancel_timer()
-        self.playing = False
+        self.auto_timer.stop()
+        self.replay_timer.stop()
         self.replay = None
+        self.note = ""
         if self.record_var.get():
             self.game.start_recording()
         self.refresh()
-
-    def cancel_timer(self):
-        if self.after_id is not None:
-            self.root.after_cancel(self.after_id)
-            self.after_id = None
 
     # Confirm
     def confirm_abandon(self):
@@ -150,59 +183,48 @@ class SolitaireGUI:
     def on_record_toggle(self):
         if self.replay is not None:
             return
+        self.note = ""
         if self.record_var.get():
             if not self.game.start_recording():
-                self.game.message = ("Recording will start with the next "
-                                     "new game.")
+                self.note = "Recording will start with the next new game."
         else:
             self.game.stop_recording()
         self.refresh()
 
     # Playing
     def on_click(self, event):
-        if self.replay is not None or self.playing:
+        if self.busy():
             return
         cell = self.cell_px()
+        self.note = ""
         self.game.click(event.y // cell, event.x // cell)
         self.after_action()
 
     def on_randomize(self):
-        if self.replay is not None:
+        if self.busy():
             return
+        self.note = ""
         self.game.randomize()
         self.after_action()
 
     def on_step(self):
-        if self.replay is not None or self.playing:
+        if self.busy() or not self.game.can_step():
             return
-        if self.game.mode != MODE_AUTOMATED:
-            self.game.message = "Step is only available in an automated game."
-        else:
-            self.game.step()
+        self.note = ""
+        self.game.step()
         self.after_action()
 
     def on_play(self):
-        if self.replay is not None or self.playing:
+        if self.busy() or not self.game.can_step():
             return
-        if self.game.mode != MODE_AUTOMATED:
-            self.game.message = "Play is only available in an automated game."
-            self.refresh()
-            return
-        self.playing = True
-        self.play_tick()
+        self.note = ""
+        self.auto_timer.start()
+        self.refresh()
 
-    def play_tick(self):
-        self.after_id = None
-        if not self.playing:
-            return
+    def auto_step(self):
         self.game.step()
-        if self.game.is_over:
-            self.playing = False
-        self.after_action()
-        if self.playing:
-            self.after_id = self.root.after(AUTO_DELAY_MS, self.play_tick)
+        return self.game.can_step()
 
-    # Refresh and ask to save if game is over
     def after_action(self):
         self.refresh()
         if self.game.is_over and self.game.is_recording():
@@ -214,18 +236,18 @@ class SolitaireGUI:
             title="Save game record", defaultextension=".txt",
             filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
         if not path:
-            self.game.message += " (Record not saved.)"
+            self.note = "(Record not saved.)"
         else:
             try:
                 record.save(path)
-                self.game.message += f" Record saved to {path}."
+                self.note = f"Record saved to {path}."
             except OSError as exc:
                 messagebox.showerror("Save failed", str(exc))
         self.refresh()
 
     # Replay
     def on_replay(self):
-        if not self.confirm_abandon():
+        if self.replay is not None or not self.confirm_abandon():
             return
         path = filedialog.askopenfilename(
             title="Open game record",
@@ -237,39 +259,33 @@ class SolitaireGUI:
         except (OSError, RecordFormatError) as exc:
             messagebox.showerror("Cannot replay", str(exc))
             return
-        self.cancel_timer()
-        self.playing = False
+        self.auto_timer.stop()
+        self.note = ""
         self.replay = replay
         self.game = replay.game
         self.size_var.set(str(self.game.size))
         self.type_var.set(self.game.board_type)
         self.mode_var.set(self.game.mode)
-        self.game.message = f"Replaying {replay.total} events."
         self.refresh()
-        self.after_id = self.root.after(REPLAY_DELAY_MS, self.replay_tick)
+        self.replay_timer.start()
 
-    def replay_tick(self):
-        self.after_id = None
-        if self.replay is None:
-            return
+    def replay_step(self):
         try:
             self.replay.step()
         except RecordFormatError as exc:
             messagebox.showerror("Replay stopped", str(exc))
+            self.note = "Replay stopped."
             self.replay = None
-            self.refresh()
-            return
-        self.refresh()
+            return False
         if self.replay.is_finished():
-            self.game.message += " Replay finished."
+            self.note = "Replay finished."
             self.replay = None
-            self.refresh()
-        else:
-            self.after_id = self.root.after(REPLAY_DELAY_MS, self.replay_tick)
+            return False
+        return True
 
     def leave_replay_if_running(self):
         if self.replay is not None:
-            self.cancel_timer()
+            self.replay_timer.stop()
             self.replay = None
             self.game = create_game(self.mode_var.get(), self.type_var.get(),
                                     self.game.size)
@@ -278,26 +294,30 @@ class SolitaireGUI:
     def cell_px(self):
         return BOARD_PIXELS // self.game.board.size
 
+    def status_text(self):
+        if self.replay is not None:
+            text = self.replay.message
+        else:
+            text = f"{self.game.message} {self.note}".strip()
+        if self.game.is_recording():
+            text += "  [Recording]"
+        return text
+
     def refresh(self):
         self.draw_board()
         self.update_buttons()
-        text = self.game.message
-        if self.game.is_recording():
-            text += "  [Recording]"
-        self.status.config(text=text)
+        self.status.config(text=self.status_text())
 
     def update_buttons(self):
-        busy = self.replay is not None
-        manual = self.game.mode == MODE_MANUAL
-        over = self.game.is_over
+        busy = self.busy()
         self.random_button.config(
-            state="normal" if manual and not busy and not over else "disabled")
-        auto_ok = (not manual) and not busy and not over
-        self.step_button.config(
-            state="normal" if auto_ok and not self.playing else "disabled")
-        self.play_button.config(
-            state="normal" if auto_ok and not self.playing else "disabled")
-        self.replay_button.config(state="disabled" if busy else "normal")
+            state="normal" if not busy and self.game.can_randomize() else "disabled")
+        step_ok = not busy and self.game.can_step()
+        self.step_button.config(state="normal" if step_ok else "disabled")
+        self.play_button.config(state="normal" if step_ok else "disabled")
+        replaying = self.replay is not None
+        self.replay_button.config(state="disabled" if replaying else "normal")
+        self.record_box.config(state="disabled" if replaying else "normal")
 
     def draw_board(self):
         c = self.canvas

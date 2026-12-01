@@ -1,7 +1,8 @@
 import unittest
 
-from logic import (EMPTY, INVALID, PEG, DiamondBoard, EnglishBoard,
-                             HexagonBoard, SolitaireGame, create_board)
+from board import (EMPTY, INVALID, PEG, DiamondBoard, EnglishBoard,
+                   HexagonBoard, create_board)
+from game import SolitaireGame
 
 # For test to place its own pegs
 def clear_board(board):
@@ -180,7 +181,7 @@ class TestGameOver(unittest.TestCase):
         self.assertFalse(self.game.click(0, 2))
         self.assertIsNone(self.game.selected)
         self.assertIn("Start a new game", self.game.message)
-        self.game.new_game()
+        self.game.new_game()                          # new game allows play again
         self.assertFalse(self.game.is_over)
 
 if __name__ == "__main__":

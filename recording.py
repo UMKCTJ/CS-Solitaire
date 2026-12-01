@@ -1,3 +1,19 @@
+'''
+File format (one event per line):
+
+    Peg Solitaire Record
+    Board: English
+    Size: 7
+    Mode: Manual
+    Moves:
+    MOVE 1,3 3,3
+    RANDOMIZE 0,2 0,3 0,4
+    MOVE 3,1 3,3
+
+MOVE lines hold "from" and "to" as [row,col]. 
+RANDOMIZE lines hold the [row,col] of every peg on the board after the state was randomized.
+'''
+
 HEADER = "Peg Solitaire Record"
 MOVE = "MOVE"
 RANDOMIZE = "RANDOMIZE"
@@ -45,12 +61,13 @@ def _parse_cell(text):
     except ValueError:
         raise RecordFormatError(f"Bad position: '{text}'")
 
+
 def _read_header_value(lines, index, label):
     if index >= len(lines) or not lines[index].startswith(label + ":"):
         raise RecordFormatError(f"Expected '{label}:' line in record file.")
     return lines[index].split(":", 1)[1].strip()
 
-# Convert text into gameplay
+
 def parse_record(text):
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if not lines or lines[0] != HEADER:
@@ -60,10 +77,8 @@ def parse_record(text):
     mode = _read_header_value(lines, 3, "Mode")
     try:
         size = int(size_text)
-    # Board size is bad
     except ValueError:
         raise RecordFormatError(f"Bad board size: '{size_text}'")
-    # Moves are bad
     if len(lines) < 5 or lines[4] != "Moves:":
         raise RecordFormatError("Expected 'Moves:' line in record file.")
 
@@ -80,6 +95,7 @@ def parse_record(text):
         else:
             raise RecordFormatError(f"Unknown or incomplete line: '{line}'")
     return record
+
 
 def load_record(path):
     with open(path, "r", encoding="utf-8") as f:
