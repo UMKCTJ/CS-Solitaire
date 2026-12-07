@@ -1,19 +1,3 @@
-'''
-File format (one event per line):
-
-    Peg Solitaire Record
-    Board: English
-    Size: 7
-    Mode: Manual
-    Moves:
-    MOVE 1,3 3,3
-    RANDOMIZE 0,2 0,3 0,4
-    MOVE 3,1 3,3
-
-MOVE lines hold "from" and "to" as [row,col]. 
-RANDOMIZE lines hold the [row,col] of every peg on the board after the state was randomized.
-'''
-
 HEADER = "Peg Solitaire Record"
 MOVE = "MOVE"
 RANDOMIZE = "RANDOMIZE"
